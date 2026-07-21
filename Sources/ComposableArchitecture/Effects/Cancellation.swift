@@ -161,6 +161,36 @@ extension Effect {
 ///   - operation: An async operation.
 /// - Throws: An error thrown by the operation.
 /// - Returns: A value produced by operation.
+#if compiler(>=6)
+public func withTaskCancellation<ID: Hashable, T>(
+  id: ID,
+  cancelInFlight: Bool = false,
+  isolation: isolated (any Actor)? = #isolation,
+  operation: sending @escaping @isolated(any) () async throws -> sending T
+) async rethrows -> T {
+  @Dependency(\.navigationIDPath) var navigationIDPath
+
+  let (cancellable, task) = _cancellablesLock.sync { () -> (AnyCancellable, Task<T, Error>) in
+    if cancelInFlight {
+      _cancellationCancellables.cancel(id: id, path: navigationIDPath)
+    }
+    let task = Task { try await operation() }
+    let cancellable = AnyCancellable { task.cancel() }
+    _cancellationCancellables.insert(cancellable, at: id, path: navigationIDPath)
+    return (cancellable, task)
+  }
+  defer {
+    _cancellablesLock.sync {
+      _cancellationCancellables.remove(cancellable, at: id, path: navigationIDPath)
+    }
+  }
+  do {
+    return try await task.cancellableValue
+  } catch {
+    return try Result<T, Error>.failure(error)._rethrowGet()
+  }
+}
+#else
 @_unsafeInheritExecutor
 public func withTaskCancellation<ID: Hashable, T: Sendable>(
   id: ID,
@@ -189,6 +219,7 @@ public func withTaskCancellation<ID: Hashable, T: Sendable>(
     return try Result<T, Error>.failure(error)._rethrowGet()
   }
 }
+#endif
 
 extension Task<Never, Never> {
   /// Cancel any currently in-flight operation with the given identifier.
