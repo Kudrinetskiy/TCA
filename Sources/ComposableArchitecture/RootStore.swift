@@ -155,8 +155,8 @@ public final class RootStore {
         }
       }
     }
-    #if canImport(Perception)
-      return _withoutPerceptionChecking {
+    #if DEBUG && canImport(Perception)
+      return _PerceptionLocals.$skipPerceptionChecking.withValue(true) {
         open(reducer: self.reducer)
       }
     #else
